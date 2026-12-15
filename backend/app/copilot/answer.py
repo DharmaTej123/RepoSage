@@ -67,8 +67,19 @@ class AnswerGenerator:
         lines: list[str]
 
         if decision.intent == QueryIntent.DEPENDENCY:
-            items = "\n".join(f"- {r.text}" for r in retrieved[:15])
-            lines = [f"Dependency relationships for {target}:", items]
+            importers = [r for r in retrieved if r.metadata.get("rel") == "imports"]
+            imported = [r for r in retrieved if r.metadata.get("rel") == "is imported by"]
+            if importers or imported:
+                lines = [f"Dependency relationships for {target}:"]
+                if importers:
+                    lines.append(f"Imported by (depend on {target}):")
+                    lines += [f"- {r.text}" for r in importers[:15]]
+                if imported:
+                    lines.append(f"Imports (dependencies of {target}):")
+                    lines += [f"- {r.text}" for r in imported[:15]]
+            else:
+                items = "\n".join(f"- {r.text}" for r in retrieved[:15])
+                lines = [f"Dependency relationships for {target}:", items]
         elif decision.intent == QueryIntent.BLAST_RADIUS:
             mods = ", ".join(sorted({r.metadata.get('module', r.text) for r in retrieved})[:20])
             lines = [

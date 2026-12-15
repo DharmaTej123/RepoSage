@@ -39,13 +39,16 @@ class GraphRetriever:
         node = next((n for n in self._arch.nodes if n.id == module), None)
         return node.file_path if node else None
 
+    # _ret renders "<b> <rel> <a>" where a = queried module, b = neighbour.
     def dependents(self, module: str) -> list[Retrieved]:
+        # Each d imports `module` -> "d imports module".
         deps = self._graph.direct_dependents(module)
-        return [self._ret(module, d, "is imported by") for d in deps]
+        return [self._ret(module, d, "imports") for d in deps]
 
     def dependencies(self, module: str) -> list[Retrieved]:
+        # `module` imports each d -> "d is imported by module".
         deps = self._graph.direct_dependencies(module)
-        return [self._ret(module, d, "imports") for d in deps]
+        return [self._ret(module, d, "is imported by") for d in deps]
 
     def blast_radius(self, module: str) -> list[Retrieved]:
         radius = self._graph.blast_radius(module)
@@ -74,7 +77,7 @@ class GraphRetriever:
                 source_type=EvidenceSourceType.GRAPH,
                 source=f"module:{b}", location=self._file_for(b),
             ),
-            metadata={"module": b},
+            metadata={"module": b, "rel": rel},
         )
 
 

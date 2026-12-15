@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -46,6 +47,10 @@ class Settings(BaseSettings):
     neo4j_user: str = Field(default="neo4j")
     neo4j_password: str = Field(default="reposage")
     redis_url: str = Field(default="redis://localhost:6379/0")
+    # How the no-Redis fallback queue runs analysis: "inline" executes inside
+    # the POST /runs request (tests rely on this); "thread" runs it in a
+    # background thread so the API returns immediately and the UI can poll.
+    local_queue_mode: Literal["inline", "thread"] = Field(default="inline")
 
     # --- Ingestion limits (Req 1) ----------------------------------------
     max_repo_size_mb: float = Field(

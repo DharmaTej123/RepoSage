@@ -12,6 +12,8 @@ Endpoints:
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -42,7 +44,7 @@ from app.schemas.run import (
     SubmitRunRequest,
     SubmitRunResponse,
 )
-from app.services.runs import submit_run
+from app.services.runs import REUSED_RUN_PREFIX, submit_run
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 repos_router = APIRouter(prefix="/repos", tags=["repos"])
@@ -51,11 +53,25 @@ INCOMPLETE_STATES = {"pending", "running", "skipped", "not_applicable"}
 
 
 def _job_or_404(session: Session, job_id: str) -> tuple[Job, Run]:
+    """Return the job and the run holding its analysis results.
+
+    An idempotent resubmission (task 9.6) creates a job whose own run was never
+    analyzed; its results live on the reused run, so resolve to that run.
+    """
     job = session.get(Job, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     run = session.get(Run, job.run_id)
     assert run is not None
+    # Follow the reuse pointer (older data may chain reuse -> reuse -> run).
+    for _ in range(10):
+        reused = ((run.job.agent_status if run.job else None) or {}).get("idempotent", "")
+        if not reused.startswith(REUSED_RUN_PREFIX):
+            break
+        prior = session.get(Run, reused[len(REUSED_RUN_PREFIX):])
+        if prior is None:
+            break
+        run = prior
     return job, run
 
 
@@ -116,7 +132,7 @@ def get_run_results(job_id: str, session: Session = Depends(db_session)) -> RunR
     return RunResultsResponse(
         run_id=run.id, repo_id=run.repo_id, status=JobStatus(job.status),
         revision=run.revision, findings=findings_out,
-        artifacts=run.artifacts or {}, analysis=_analysis_status(job),
+        artifacts=run.artifacts or {}, analysis=_analysis_status(run.job or job),
     )
 
 
@@ -125,14 +141,22 @@ def get_run_graph(job_id: str, session: Session = Depends(db_session)) -> RunGra
     _job, run = _job_or_404(session, job_id)
     art = run.artifacts or {}
     graph = art.get("architecture_graph")
+    if not graph and run.workdir and run.revision and Path(run.workdir).is_dir():
+        # Runs analyzed before the graph was embedded in artifacts: re-derive it
+        # deterministically from the immutable workdir snapshot.
+        from app.analyzers.architecture_mapper import ArchitectureMapper
+        from app.services.executor import architecture_graph_view
+
+        graph = architecture_graph_view(
+            ArchitectureMapper(Path(run.workdir), run.revision).run()
+        )
     if not graph:
-        # Architecture graph is not stored verbatim in artifacts by default;
-        # expose availability explicitly rather than fabricating (task 9.5).
+        # Not analyzed / snapshot gone: expose availability explicitly rather
+        # than fabricating (task 9.5).
         return RunGraphResponse(
             run_id=run.id, revision=run.revision, nodes=[], edges=[],
             available=False,
-            note="Architecture graph available via the graph store; not "
-                 "embedded in run artifacts.",
+            note="Architecture graph not available for this run.",
         )
     nodes = [GraphNodeOut(**n) for n in graph.get("nodes", [])]
     edges = [GraphEdgeOut(**e) for e in graph.get("edges", [])]
@@ -159,7 +183,7 @@ def query_run(
     _job, run = _job_or_404(session, job_id)
     if run.workdir is None or run.revision is None:
         raise HTTPException(status_code=409, detail="Run not analyzed yet")
-    ans = answer_question(run, payload.question, settings)
+    ans = answer_question(run, payload.question, settings, session_id=payload.session_id)
     return QueryResponse(
         question=payload.question, answer=ans.text, intent=ans.intent,
         has_evidence=ans.has_evidence, insufficient_evidence=ans.insufficient_evidence,

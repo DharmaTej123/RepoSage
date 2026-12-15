@@ -80,14 +80,14 @@ def test_finding_detail_404(analyzed_job):
     assert r.status_code == 404
 
 
-def test_graph_endpoint_reports_availability(analyzed_job):
+def test_graph_endpoint_returns_module_graph(analyzed_job):
     client, body, _root = analyzed_job
     r = client.get(f"/runs/{body['job_id']}/graph")
     assert r.status_code == 200
     data = r.json()
-    # Graph not embedded in artifacts by default -> available flag false + note.
-    assert data["available"] is False
-    assert data["note"]
+    assert data["available"] is True
+    assert {"pkg.core", "pkg.utils"} <= {n["id"] for n in data["nodes"]}
+    assert {"source": "pkg.core", "target": "pkg.utils", "kind": "IMPORTS"} in data["edges"]
 
 
 def test_query_endpoint_dependency(analyzed_job):
@@ -129,3 +129,8 @@ def test_idempotent_resubmit_reuses_completed_run(analyzed_job):
     status2 = client.get(f"/runs/{body2['job_id']}/status").json()
     assert status2["status"] == "complete"
     assert "idempotent" in (status2["agent_status"] or {})
+    # The reused job must expose the prior run's results, not an empty run.
+    graph2 = client.get(f"/runs/{body2['job_id']}/graph").json()
+    assert graph2["available"] is True and graph2["edges"]
+    results2 = client.get(f"/runs/{body2['job_id']}/results").json()
+    assert "onboarding" in results2["artifacts"]

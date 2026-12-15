@@ -4,30 +4,44 @@ import "reactflow/dist/style.css";
 import { api } from "../api/client";
 import { useRun } from "../RunContext";
 import { Empty, Panel } from "../components/ui";
+import { useResults } from "../components/useResults";
 import type { RunGraph } from "../api/types";
 
 export default function GraphExplorer() {
   const { jobId } = useRun();
+  // Polls while the run is in progress; the graph is refetched when the run
+  // status changes (e.g. running -> complete).
+  const { data: results } = useResults(jobId);
+  const status = results?.status;
   const [graph, setGraph] = useState<RunGraph | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!jobId) return;
-    api.graph(jobId).then(setGraph).catch((e) => setErr(String(e)));
-  }, [jobId]);
+    setGraph(null);
+    setErr(null);
+    if (!jobId || !status) return;
+    let cancelled = false;
+    api
+      .graph(jobId)
+      .then((g) => !cancelled && setGraph(g))
+      .catch((e) => !cancelled && setErr(String(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [jobId, status]);
 
   const { nodes, edges } = useMemo(() => buildFlow(graph), [graph]);
 
   if (!jobId) return <Empty msg="Select a job to explore its architecture graph." />;
   if (err) return <Panel><p className="text-red-400 text-sm">{err}</p></Panel>;
+  if (status === "pending" || status === "running")
+    return <Empty msg={`Analysis ${status}... the graph appears when it finishes.`} />;
   if (!graph) return <Empty msg="Loading graph..." />;
-  if (!graph.available)
+  if (!graph.available || nodes.length === 0)
     return (
       <Panel title="Architecture graph">
-        <p className="text-slate-400 text-sm">{graph.note}</p>
-        <p className="text-slate-500 text-xs mt-2">
-          The graph is stored in the graph store (Neo4j / in-memory) for reasoning
-          queries. Enable graph embedding in run artifacts to visualize it here.
+        <p className="text-slate-400 text-sm">
+          {graph.note || "No Python modules were found for this run."}
         </p>
       </Panel>
     );

@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import { useRun } from "../RunContext";
 import { Empty, Panel } from "../components/ui";
-import type { QueryAnswer } from "../api/types";
+import type { QueryAnswer, RunGraph } from "../api/types";
 
 interface Msg {
   question: string;
@@ -11,17 +11,50 @@ interface Msg {
   error?: string;
 }
 
-const SUGGESTIONS = [
-  "What depends on PaymentService?",
-  "What is the blast radius of changing pkg.utils?",
-  "Who has historically worked on this module?",
-  "What should I read first?",
-];
+/** Most-imported module in the run's graph, used to build real suggestions. */
+function topModule(graph: RunGraph | null): string | null {
+  if (!graph || graph.nodes.length === 0) return null;
+  const inDeg: Record<string, number> = {};
+  graph.edges.forEach((e) => (inDeg[e.target] = (inDeg[e.target] || 0) + 1));
+  const mods = graph.nodes.filter((n) => !n.id.startsWith("tests"));
+  const pool = mods.length ? mods : graph.nodes;
+  return pool.reduce((a, b) => ((inDeg[b.id] || 0) > (inDeg[a.id] || 0) ? b : a)).id;
+}
+
+function sessionIdFor(jobId: string): string {
+  const key = `reposage.copilotSession.${jobId}`;
+  let id = sessionStorage.getItem(key);
+  if (!id) {
+    id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    sessionStorage.setItem(key, id);
+  }
+  return id;
+}
 
 export default function Copilot() {
   const { jobId } = useRun();
   const [q, setQ] = useState("");
   const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [graph, setGraph] = useState<RunGraph | null>(null);
+
+  useEffect(() => {
+    setMsgs([]);
+    setGraph(null);
+    if (!jobId) return;
+    api.graph(jobId).then(setGraph).catch(() => setGraph(null));
+  }, [jobId]);
+
+  const suggestions = useMemo(() => {
+    const m = topModule(graph);
+    if (!m) return ["What should I read first?"];
+    return [
+      `What depends on ${m}?`,
+      `What is the blast radius of changing ${m}?`,
+      `Who has historically worked on ${m}?`,
+      "Who worked on it most?",
+      "What should I read first?",
+    ];
+  }, [graph]);
 
   async function ask(question: string) {
     if (!question.trim() || !jobId) return;
@@ -29,7 +62,7 @@ export default function Copilot() {
     setMsgs((m) => [...m, { question, answer: null, pending: true }]);
     setQ("");
     try {
-      const a = await api.query(jobId, question);
+      const a = await api.query(jobId, question, sessionIdFor(jobId));
       setMsgs((m) => m.map((x, i) => (i === idx ? { ...x, answer: a, pending: false } : x)));
     } catch (e) {
       setMsgs((m) =>
@@ -44,7 +77,7 @@ export default function Copilot() {
     <div className="max-w-3xl grid gap-4">
       <Panel title="Repository copilot">
         <div className="flex flex-wrap gap-2 mb-3">
-          {SUGGESTIONS.map((s) => (
+          {suggestions.map((s) => (
             <button
               key={s}
               onClick={() => ask(s)}

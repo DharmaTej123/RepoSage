@@ -28,10 +28,10 @@ export const api = {
   graph: (jobId: string) => req<RunGraph>(`/runs/${jobId}/graph`),
   finding: (jobId: string, findingId: string) =>
     req(`/runs/${jobId}/findings/${findingId}`),
-  query: (jobId: string, question: string) =>
+  query: (jobId: string, question: string, sessionId?: string) =>
     req<QueryAnswer>(`/runs/${jobId}/query`, {
       method: "POST",
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, session_id: sessionId }),
     }),
   history: (repoId: string) => req(`/repos/${repoId}/history`),
 };

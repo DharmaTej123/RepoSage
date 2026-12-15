@@ -13,6 +13,8 @@ import pytest
 
 # Configure settings BEFORE any app module reads them.
 os.environ.setdefault("REPOSAGE_ENVIRONMENT", "test")
+# API tests expect analysis to finish inside POST /runs; env vars beat backend/.env.
+os.environ["REPOSAGE_LOCAL_QUEUE_MODE"] = "inline"
 
 
 @pytest.fixture

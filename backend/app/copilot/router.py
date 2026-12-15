@@ -55,7 +55,7 @@ class QueryRouter:
                                  "what breaks", "ripple")):
             return RouteDecision(QueryIntent.BLAST_RADIUS, [SRC_GRAPH], target)
 
-        if any(k in q for k in ("depend", "imports", "uses", "used by", "consumers of")):
+        if any(k in q for k in ("depend", "import", "uses", "used by", "consumers of")):
             return RouteDecision(QueryIntent.DEPENDENCY, [SRC_GRAPH], target)
 
         if any(k in q for k in ("who ", "author", "worked on", "contributor", "owns", "maintain")):
@@ -75,14 +75,33 @@ class QueryRouter:
         return RouteDecision(QueryIntent.SEMANTIC, [SRC_VECTOR, SRC_SOURCE], target)
 
     @staticmethod
+    def resolve_module(token: str, known_modules: list[str]) -> str | None:
+        """Map a user-written dotted name to a known module id.
+
+        Exact match first, then a dotted-suffix match (``requests.models`` ->
+        ``src.requests.models``). Among several suffix matches the shortest id
+        wins. Returns None when nothing matches.
+        """
+        if token in known_modules:
+            return token
+        tl = token.lower()
+        cands = [
+            mod for mod in known_modules
+            if mod.lower() == tl or mod.lower().endswith("." + tl)
+        ]
+        return min(cands, key=len) if cands else None
+
+    @staticmethod
     def _extract_module(question: str, known_modules: list[str]) -> str | None:
         known = set(known_modules)
-        # 1) Prefer a dotted token explicitly present in the question; if it is
-        #    a known module, use it, otherwise still return it (the retriever
-        #    will find nothing -> guardrail fires for unknown modules).
+        # 1) Prefer a dotted token explicitly present in the question. Resolve
+        #    it against known modules so "requests.models" finds an indexed
+        #    "src.requests.models" (src layout); if unknown, still return it
+        #    (the retriever finds nothing -> guardrail fires).
         m = _MODULE_RE.search(question)
         if m:
-            return m.group(1)
+            token = m.group(1).rstrip(".")
+            return QueryRouter.resolve_module(token, known_modules) or token
         # 2) Exact whole-token known-module match (boundary-aware) so a short
         #    module name does not match inside a longer dotted path.
         tokens = set(re.findall(r"[A-Za-z_][A-Za-z0-9_.]*", question))

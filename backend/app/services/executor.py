@@ -65,6 +65,23 @@ def _persist_metrics(session: Session, run_id: str, metrics: list[dict]) -> None
         ))
 
 
+def architecture_graph_view(arch) -> dict:
+    """Module nodes + module->module IMPORTS edges (what the graph UI draws)."""
+    mod_ids = {n.id for n in arch.nodes if n.kind == "module"}
+    return {
+        "nodes": [
+            {"id": n.id, "kind": "module", "name": n.name,
+             "file_path": n.file_path, "metadata": n.metadata}
+            for n in arch.nodes if n.id in mod_ids
+        ],
+        "edges": [
+            {"source": e.source, "target": e.target, "kind": "IMPORTS"}
+            for e in arch.edges
+            if e.kind == "IMPORTS" and e.source in mod_ids and e.target in mod_ids
+        ],
+    }
+
+
 def execute_analysis(run_id: str, session: Session, settings: Settings | None = None) -> None:
     """Execute the pipeline for an ingested run and persist results.
 
@@ -84,7 +101,9 @@ def execute_analysis(run_id: str, session: Session, settings: Settings | None = 
         return
 
     job.status = JobStatus.RUNNING.value
-    session.flush()
+    # Commit (not just flush) so pollers see "running" and SQLite does not hold
+    # a write lock for the whole pipeline when this runs in a background thread.
+    session.commit()
 
     state = make_initial_state(
         run_id=run.id, repo_id=run.repo_id, job_id=job.id,
@@ -111,12 +130,28 @@ def execute_analysis(run_id: str, session: Session, settings: Settings | None = 
     # Mirror architecture into the graph store (Neo4j or in-memory fallback).
     arch = final.get("architecture")
     if arch is not None:
+        # Persist a module-level view in the run row so GET /graph works with
+        # any graph store (the in-memory store is per-process and not queryable
+        # by the API).
+        run.artifacts = {
+            **(run.artifacts or {}),
+            "architecture_graph": architecture_graph_view(arch),
+        }
         try:
             store = get_graph_store(settings)
             store.persist_architecture(run.repo_id, arch)
             store.close()
         except Exception as exc:
             logger.warning("Graph store persistence skipped: %s", exc)
+
+    # Persist the ownership report so the copilot does not re-mine git history
+    # (the slowest analyzer) on every cold start.
+    ownership = final.get("ownership_report")
+    if ownership is not None:
+        run.artifacts = {
+            **(run.artifacts or {}),
+            "ownership_report": ownership.model_dump(mode="json"),
+        }
 
     # Expose per-node status explicitly (task 9.5).
     job.agent_status = final.get("node_status") or {}

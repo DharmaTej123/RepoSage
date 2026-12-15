@@ -17,6 +17,9 @@ from app.schemas.run import JobStatus
 from app.services.ingestion import IngestionError, IngestionService
 from app.services.queue import JobQueue, get_job_queue
 
+# agent_status["idempotent"] value prefix; the API resolves it to the prior run.
+REUSED_RUN_PREFIX = "reused run "
+
 
 def _normalize_source(repo_url: str | None, repo_path: str | None) -> tuple[str, str]:
     if repo_url:
@@ -47,7 +50,12 @@ def _existing_completed_run(session: Session, repo_id: str, revision: str) -> Ru
                Job.status == JobStatus.COMPLETE.value)
         .order_by(Run.created_at.desc())
     )
-    return session.scalars(stmt).first()
+    # Skip runs that were themselves idempotent reuses: they hold no analysis
+    # results, so pointing at them would chain to an empty run.
+    for run in session.scalars(stmt):
+        if "idempotent" not in (run.job.agent_status or {}):
+            return run
+    return None
 
 
 def submit_run(
@@ -99,7 +107,7 @@ def submit_run(
         if prior is not None:
             job.status = JobStatus.COMPLETE.value
             job.error = None
-            job.agent_status = {"idempotent": f"reused run {prior.id}"}
+            job.agent_status = {"idempotent": f"{REUSED_RUN_PREFIX}{prior.id}"}
             session.flush()
             return job
 

@@ -8,6 +8,7 @@ conversation session to resolve follow-up references ("it", "that module").
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from app.copilot.answer import Answer, AnswerGenerator
@@ -25,7 +26,8 @@ from app.analyzers.githistory.models import OwnershipReport
 from app.synthesis.chunking import CodeChunk
 from app.synthesis.embeddings import EmbeddingProvider, HashingEmbeddingProvider
 
-_FOLLOWUP_TOKENS = ("it", "that", "this", "the module", "there")
+# Whole-word match so "it" does not fire on "with", "edit", etc.
+_FOLLOWUP_RE = re.compile(r"\b(it|that|this|there|the module)\b", re.IGNORECASE)
 
 
 class Copilot:
@@ -53,17 +55,17 @@ class Copilot:
 
         # Follow-up resolution: reuse last module if question refers back (8.8).
         if decision.target_module is None and session is not None:
-            if any(tok in question.lower() for tok in _FOLLOWUP_TOKENS):
+            if _FOLLOWUP_RE.search(question):
                 decision.target_module = session.last_module()
 
-        retrieved = self._retrieve(decision)
+        retrieved = self._retrieve(decision, question)
         answer = self._generator.generate(question, decision, retrieved)
 
         if session is not None:
             session.add(question, answer.text, decision.intent.value, decision.target_module)
         return answer
 
-    def _retrieve(self, decision: RouteDecision) -> list[Retrieved]:
+    def _retrieve(self, decision: RouteDecision, question: str = "") -> list[Retrieved]:
         """Retrieve for the routed intent.
 
         Intent-specific retrievers are NOT allowed to silently fall back to
@@ -100,7 +102,19 @@ class Copilot:
                 out += self._graph_r.central_modules(top_n=5)
         else:  # SEMANTIC
             if self._vector_r:
-                out += self._vector_r.search(decision.target_module or "")
+                out += self._vector_r.search(module or question)
+                if module and module not in self._known_modules:
+                    # The question names something that is not a known module
+                    # (e.g. "PaymentService" in a repo without one). Only keep
+                    # chunks that actually mention it; otherwise return nothing
+                    # so the guardrail fires instead of citing unrelated code.
+                    needle = module.split(".")[-1].lower()
+                    out = [
+                        r for r in out
+                        if needle in r.text.lower()
+                        or needle in str(r.metadata.get("symbol") or "").lower()
+                        or needle in str(r.metadata.get("file") or "").lower()
+                    ]
             if not out and self._source_r and module:
                 out += self._source_r.get_module_source(module)
 

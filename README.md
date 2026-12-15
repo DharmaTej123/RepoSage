@@ -76,7 +76,7 @@ optional LangSmith tracing keyed by job_id / run_id.
 | Store       | Responsibility |
 |-------------|----------------|
 | PostgreSQL  | System of record: repos, runs, jobs, findings, evidence, agent metrics, artifacts |
-| Neo4j       | Structural knowledge graph (Developer->Commit->File->Module; IMPORTS/CONTAINS/TESTS/DEPENDS_ON) for reasoning/queries |
+| Neo4j       | Structural knowledge graph (Developer->Commit->File->Module; IMPORTS/CONTAINS/DEFINES/AUTHORED/MODIFIED/TOUCHED) for reasoning/queries. TESTS, DEPENDS_ON, Package and CALLS are not persisted yet |
 | pgvector    | Semantic retrieval over code / doc / artifact chunks |
 | Redis       | Job queue / transient coordination |
 | Working dir | Per-run immutable repository snapshot |

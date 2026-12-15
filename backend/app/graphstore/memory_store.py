@@ -14,6 +14,12 @@ class InMemoryGraphStore:
         # keyed by (repo_id, revision)
         self._archs: dict[tuple[str, str], ArchitectureGraph] = {}
         self._graphs: dict[tuple[str, str], ModuleGraph] = {}
+        self._history: dict[tuple[str, str], tuple[list[dict], list[dict]]] = {}
+
+    def persist_history(
+        self, repo_id: str, revision: str, nodes: list[dict], edges: list[dict]
+    ) -> None:
+        self._history[(repo_id, revision)] = (list(nodes), list(edges))
 
     def persist_architecture(self, repo_id: str, arch: ArchitectureGraph) -> None:
         key = (repo_id, arch.revision)

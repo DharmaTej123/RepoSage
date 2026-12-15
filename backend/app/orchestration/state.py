@@ -75,6 +75,9 @@ class RunState(TypedDict, total=False):
     dependency_report: DependencyReport | None
     ownership_report: OwnershipReport | None
     coverage: dict[str, Any] | None
+    # Developer/Commit/File graph from git history: {"nodes": [...], "edges": [...]}
+    # of JSON-dumped GraphNode/GraphEdge dicts.
+    history_graph: dict[str, Any] | None
 
     # --- append-only collections (parallel-safe reducers) ---
     findings: Annotated[list[Finding], operator.add]
@@ -114,6 +117,7 @@ def make_initial_state(
         dependency_report=None,
         ownership_report=None,
         coverage=None,
+        history_graph=None,
         findings=[],
         agent_metrics=[],
         errors=[],

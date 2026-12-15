@@ -32,6 +32,7 @@ class RelKind(str, Enum):
     DEFINES = "DEFINES"      # module -> function (module-level)
     AUTHORED = "AUTHORED"    # developer -> commit
     TOUCHED = "TOUCHED"      # commit -> module (changed a file in that module)
+    MODIFIED = "MODIFIED"    # commit -> file
 
 
 class GraphNode(BaseModel):

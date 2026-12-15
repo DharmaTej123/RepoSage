@@ -112,9 +112,13 @@ class GitHistoryAgent:
 
     # --- graph relationships (task 3.4) ---------------------------------
     def to_graph(self, commits: list[CommitRecord]) -> tuple[list[GraphNode], list[GraphEdge]]:
-        """Developer -> Commit -> Module nodes/edges for ownership queries."""
+        """Developer -> Commit -> File -> Module nodes/edges for ownership queries.
+
+        Commit -> Module (TOUCHED) is kept as a shortcut for ownership queries.
+        """
         nodes: dict[str, GraphNode] = {}
         edges: list[GraphEdge] = []
+        file_module_edges: set[tuple[str, str]] = set()
 
         for c in commits:
             dev_id = f"dev:{c.author_email.lower()}"
@@ -136,9 +140,25 @@ class GitHistoryAgent:
             edges.append(
                 GraphEdge(source=dev_id, target=commit_id, kind=RelKind.AUTHORED)
             )
-            touched_modules = {
-                m for f in c.changed_files if (m := file_to_module(f)) is not None
-            }
+            touched_modules = set()
+            for f in c.changed_files:
+                module = file_to_module(f)
+                if module is None:
+                    continue
+                touched_modules.add(module)
+                file_id = f"file:{f}"
+                nodes.setdefault(
+                    file_id,
+                    GraphNode(id=file_id, kind=NodeKind.FILE, name=f, file_path=f),
+                )
+                edges.append(
+                    GraphEdge(source=commit_id, target=file_id, kind=RelKind.MODIFIED)
+                )
+                if (file_id, module) not in file_module_edges:
+                    file_module_edges.add((file_id, module))
+                    edges.append(
+                        GraphEdge(source=file_id, target=module, kind=RelKind.CONTAINS)
+                    )
             for module in touched_modules:
                 edges.append(
                     GraphEdge(

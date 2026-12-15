@@ -129,6 +129,10 @@ def execute_analysis(run_id: str, session: Session, settings: Settings | None = 
 
     # Mirror architecture into the graph store (Neo4j or in-memory fallback).
     arch = final.get("architecture")
+    history = final.get("history_graph")
+    if arch is None and history:
+        # Simple case only: no architecture to anchor revision-scoped history; skip.
+        logger.info("Skipping history graph persistence: no architecture graph")
     if arch is not None:
         # Persist a module-level view in the run row so GET /graph works with
         # any graph store (the in-memory store is per-process and not queryable
@@ -140,6 +144,13 @@ def execute_analysis(run_id: str, session: Session, settings: Settings | None = 
         try:
             store = get_graph_store(settings)
             store.persist_architecture(run.repo_id, arch)
+            # After architecture: its revision-scoped delete would wipe history,
+            # and CONTAINS edges need the Module nodes to exist.
+            if history:
+                store.persist_history(
+                    run.repo_id, arch.revision,
+                    history.get("nodes") or [], history.get("edges") or [],
+                )
             store.close()
         except Exception as exc:
             logger.warning("Graph store persistence skipped: %s", exc)

@@ -148,10 +148,19 @@ def git_history_node(state: RunState, settings: Settings) -> dict:
         gh = GitHistoryAgent(settings)
         report, commits = gh.analyze(Path(state["workdir"]), state["revision"])
         findings = gh.to_findings(report, commits)
+        g_nodes, g_edges = gh.to_graph(commits)
+        history_graph = {
+            "nodes": [n.model_dump(mode="json") for n in g_nodes],
+            "edges": [e.model_dump(mode="json") for e in g_edges],
+        }
         status = NodeStatus.COMPLETE if findings else NodeStatus.NO_FINDING
         return NodeResult(
             status,
-            update={"ownership_report": report, "findings": findings},
+            update={
+                "ownership_report": report,
+                "history_graph": history_graph,
+                "findings": findings,
+            },
             tool_calls=report.commits_analyzed,
         )
 

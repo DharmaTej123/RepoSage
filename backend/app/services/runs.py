@@ -8,6 +8,8 @@ the same HEAD revision returns the existing completed run instead of re-running.
 
 from __future__ import annotations
 
+import logging
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,6 +18,8 @@ from app.db.models import Job, Repository, Run
 from app.schemas.run import JobStatus
 from app.services.ingestion import IngestionError, IngestionService
 from app.services.queue import JobQueue, get_job_queue
+
+logger = logging.getLogger(__name__)
 
 # agent_status["idempotent"] value prefix; the API resolves it to the prior run.
 REUSED_RUN_PREFIX = "reused run "
@@ -89,6 +93,7 @@ def submit_run(
     try:
         result = ingestion.ingest(run.id, repo_url=repo_url, repo_path=repo_path)
     except IngestionError as exc:
+        logger.warning("Ingestion failed for run %s: %s", run.id, exc)
         job.status = JobStatus.FAILED.value
         job.error = str(exc)
         session.flush()

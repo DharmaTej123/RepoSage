@@ -47,6 +47,13 @@ class IngestionResult:
     ingested_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+_COPY_IGNORE = (
+    "node_modules", ".venv", "venv", "env", ".tox", ".nox", "__pycache__",
+    ".mypy_cache", ".pytest_cache", ".ruff_cache", ".idea", ".vscode",
+    "dist", "build", "*.egg-info", ".reposage",
+)
+
+
 def _dir_size_mb(path: Path) -> float:
     total = 0
     for p in path.rglob("*"):
@@ -164,7 +171,13 @@ class IngestionService:
             )
         # Copy into workdir/repo-name to keep an isolated immutable snapshot.
         # dirs_exist_ok because workdir was pre-created.
-        shutil.copytree(src, workdir, dirs_exist_ok=True, symlinks=True)
+        # Skip dependency/build/cache folders: they are not the project's own
+        # code, can hold tens of thousands of files, and would be mined as if
+        # they were. `.git` is kept so history analysis still works.
+        shutil.copytree(
+            src, workdir, dirs_exist_ok=True, symlinks=True,
+            ignore=shutil.ignore_patterns(*_COPY_IGNORE),
+        )
         try:
             return Repo(workdir)
         except InvalidGitRepositoryError as exc:

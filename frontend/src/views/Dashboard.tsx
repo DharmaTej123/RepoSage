@@ -18,6 +18,12 @@ export default function Dashboard() {
     try {
       const body = repoUrl ? { repo_url: repoUrl } : { repo_path: repoPath };
       const res = await api.submitRun(body);
+      if (res.status === "failed") {
+        // Ingestion failures (bad path, not a git repo, too large) are recorded
+        // on the job; surface the reason instead of a bare "failed" status.
+        const st = await api.status(res.job_id);
+        setSubmitErr(st.error || "Run failed during ingestion.");
+      }
       setJobId(res.job_id);
     } catch (e) {
       setSubmitErr(String(e));

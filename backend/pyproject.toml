@@ -24,6 +24,7 @@ dependencies = [
     "coverage>=7.6",
     "redis>=5.0",
     "rq>=1.16",
+    "anthropic>=0.40",
 ]
 
 [project.optional-dependencies]

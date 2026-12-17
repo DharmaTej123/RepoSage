@@ -32,6 +32,10 @@ class Answer:
     intent: str = ""
     has_evidence: bool = True
     insufficient_evidence: bool = False
+    generated_by: str = "deterministic"  # "llm" | "deterministic"
+    model: str | None = None
+    llm_fallback_reason: str | None = None
+    llm_tokens: int = 0
 
 
 INSUFFICIENT = (

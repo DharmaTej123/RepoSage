@@ -189,6 +189,8 @@ def query_run(
         has_evidence=ans.has_evidence, insufficient_evidence=ans.insufficient_evidence,
         sources=[SourceRefOut(source_type=s.source_type, source=s.source,
                               location=s.location) for s in ans.sources],
+        generated_by=ans.generated_by, model=ans.model,
+        llm_fallback_reason=ans.llm_fallback_reason, llm_tokens=ans.llm_tokens,
     )
 
 

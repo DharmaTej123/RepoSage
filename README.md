@@ -182,6 +182,31 @@ free-text relevance uses a deterministic hashing embedder (so graph/git answers
 stay sharp, while semantic phrasing is where an optional LLM layer would add the
 most value).
 
+### Copilot LLM mode (optional)
+
+Off by default (`REPOSAGE_LLM_PROVIDER=none`): the copilot stays deterministic
+and offline. To have Claude write the answer (RAG generation step), set in
+`backend/.env` and restart the backend:
+
+```
+REPOSAGE_LLM_PROVIDER=anthropic
+REPOSAGE_ANTHROPIC_API_KEY=<your key>   # or the standard ANTHROPIC_API_KEY env var
+REPOSAGE_LLM_MODEL=claude-sonnet-5-5    # optional
+```
+
+- Retrieval is unchanged. Claude receives only the retrieved snippets (at most
+  20, each capped in length), numbered `[1]..[n]`, and must answer from them with
+  `[n]` citations. **This sends those code/metadata snippets to Anthropic**, so
+  check your data policy first.
+- The answer's sources are the cited evidence items; the UI shows a "Claude
+  (model)" or "Deterministic" badge and numbers the sources to match citations.
+- Fallback: with no evidence the guardrail answer is returned and the LLM is not
+  called. On any API error, timeout, answer without a valid `[n]` citation, or
+  once `REPOSAGE_LLM_MAX_TOKENS_PER_RUN` tokens have been used for a run, the
+  deterministic answer is returned with the reason shown.
+- Facts (graph, git history, risk signals) still come from the deterministic
+  analyzers; the LLM only phrases what was retrieved.
+
 ## Deployment
 
 Containerized via docker compose (see docker-compose.yml and

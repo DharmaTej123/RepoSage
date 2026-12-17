@@ -102,3 +102,7 @@ class QueryResponse(BaseModel):
     has_evidence: bool
     insufficient_evidence: bool
     sources: list[SourceRefOut] = Field(default_factory=list)
+    generated_by: str = "deterministic"
+    model: str | None = None
+    llm_fallback_reason: str | None = None
+    llm_tokens: int = 0

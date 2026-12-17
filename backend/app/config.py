@@ -8,11 +8,12 @@ thresholds, LLM budget).
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -103,8 +104,23 @@ class Settings(BaseSettings):
 
     # --- LLM budget / observability (Req 15) -----------------------------
     llm_max_tokens_per_run: int = Field(default=200_000, ge=0)
+    # Optional LLM rendering for the interactive copilot (RAG). Default "none"
+    # keeps everything deterministic and offline.
+    llm_provider: Literal["none", "anthropic"] = Field(default="none")
+    anthropic_api_key: SecretStr | None = Field(default=None)
+    llm_model: str = Field(default="claude-sonnet-5-5")
+    llm_max_output_tokens: int = Field(default=1024, ge=1)
+    llm_timeout_seconds: float = Field(default=30, gt=0)
     langsmith_tracing: bool = Field(default=False)
     langsmith_project: str = Field(default="reposage")
+
+    def resolved_anthropic_key(self) -> str | None:
+        """REPOSAGE_ANTHROPIC_API_KEY, falling back to ANTHROPIC_API_KEY."""
+        if self.anthropic_api_key is not None:
+            value = self.anthropic_api_key.get_secret_value().strip()
+            if value:
+                return value
+        return (os.environ.get("ANTHROPIC_API_KEY") or "").strip() or None
 
     def resolved_workdir_root(self) -> Path:
         """Absolute, created-on-demand working-directory root."""

@@ -8,10 +8,13 @@ conversation session to resolve follow-up references ("it", "that module").
 
 from __future__ import annotations
 
+import logging
 import re
+import threading
 from pathlib import Path
 
-from app.copilot.answer import Answer, AnswerGenerator
+from app.copilot.answer import Answer, AnswerGenerator, SourceRef
+from app.copilot.llm import AnswerRenderer, LLMRenderError, select_evidence
 from app.copilot.retrieval import (
     GitRetriever,
     GraphRetriever,
@@ -26,6 +29,8 @@ from app.analyzers.githistory.models import OwnershipReport
 from app.synthesis.chunking import CodeChunk
 from app.synthesis.embeddings import EmbeddingProvider, HashingEmbeddingProvider
 
+logger = logging.getLogger(__name__)
+
 # Whole-word match so "it" does not fire on "with", "edit", etc.
 _FOLLOWUP_RE = re.compile(r"\b(it|that|this|there|the module)\b", re.IGNORECASE)
 
@@ -39,7 +44,15 @@ class Copilot:
         ownership: OwnershipReport | None = None,
         chunks: list[CodeChunk] | None = None,
         embedding_provider: EmbeddingProvider | None = None,
+        renderer: AnswerRenderer | None = None,
+        llm_token_budget: int = 0,
     ):
+        # Optional LLM layer. A Copilot is built per run, so the token counter
+        # is effectively per run_id (input + output tokens, in process).
+        self._renderer = renderer
+        self._token_budget = llm_token_budget
+        self._tokens_used = 0
+        self._budget_lock = threading.Lock()
         self._router = QueryRouter()
         self._generator = AnswerGenerator()
         self._arch = architecture
@@ -60,10 +73,50 @@ class Copilot:
 
         retrieved = self._retrieve(decision, question)
         answer = self._generator.generate(question, decision, retrieved)
+        if retrieved and self._renderer is not None:
+            answer = self._try_llm(question, retrieved, answer)
 
         if session is not None:
             session.add(question, answer.text, decision.intent.value, decision.target_module)
         return answer
+
+    def _try_llm(
+        self, question: str, retrieved: list[Retrieved], fallback: Answer
+    ) -> Answer:
+        """Render with the LLM; on any problem return `fallback` with a reason."""
+        with self._budget_lock:
+            if self._tokens_used >= self._token_budget:
+                fallback.llm_fallback_reason = "LLM token budget for this run exhausted"
+                return fallback
+        evidence = select_evidence(retrieved)
+        try:
+            result = self._renderer.render(question, evidence)  # type: ignore[union-attr]
+        except Exception as exc:  # noqa: BLE001 - any failure falls back
+            self._add_tokens(getattr(exc, "tokens", 0))
+            logger.warning("Copilot LLM render failed: %s", type(exc).__name__)
+            if isinstance(exc, LLMRenderError):
+                reason = f"LLM answer rejected: {exc}"
+            else:
+                reason = f"LLM call failed ({type(exc).__name__})"
+            fallback.llm_fallback_reason = reason
+            return fallback
+        self._add_tokens(result.total_tokens)
+        sources = [
+            SourceRef(
+                source_type=evidence[i - 1].evidence.source_type,
+                source=evidence[i - 1].evidence.source,
+                location=evidence[i - 1].evidence.location,
+            )
+            for i in result.cited
+        ]
+        return Answer(
+            text=result.text, sources=sources, intent=fallback.intent,
+            generated_by="llm", model=result.model, llm_tokens=result.total_tokens,
+        )
+
+    def _add_tokens(self, n: int) -> None:
+        with self._budget_lock:
+            self._tokens_used += int(n or 0)
 
     def _retrieve(self, decision: RouteDecision, question: str = "") -> list[Retrieved]:
         """Retrieve for the routed intent.

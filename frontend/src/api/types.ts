@@ -92,4 +92,8 @@ export interface QueryAnswer {
   has_evidence: boolean;
   insufficient_evidence: boolean;
   sources: { source_type: string; source: string; location?: string | null }[];
+  generated_by?: "llm" | "deterministic";
+  model?: string | null;
+  llm_fallback_reason?: string | null;
+  llm_tokens?: number;
 }

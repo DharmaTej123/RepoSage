@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import { useRun } from "../RunContext";
 import { Empty, Panel } from "../components/ui";
@@ -19,6 +19,20 @@ function topModule(graph: RunGraph | null): string | null {
   const mods = graph.nodes.filter((n) => !n.id.startsWith("tests"));
   const pool = mods.length ? mods : graph.nodes;
   return pool.reduce((a, b) => ((inDeg[b.id] || 0) > (inDeg[a.id] || 0) ? b : a)).id;
+}
+
+/** Highlight [n] / [n, m] citations so they line up with the numbered sources. */
+function renderCitations(text: string, enabled: boolean): ReactNode {
+  if (!enabled) return text;
+  return text.split(/(\[\d+(?:\s*,\s*\d+)*\])/g).map((part, i) =>
+    /^\[\d/.test(part) ? (
+      <span key={i} className="text-indigo-300 font-semibold">
+        {part}
+      </span>
+    ) : (
+      part
+    )
+  );
 }
 
 function sessionIdFor(jobId: string): string {
@@ -122,8 +136,24 @@ export default function Copilot() {
                       Guardrail: insufficient evidence to answer reliably.
                     </div>
                   )}
-                  <pre className="text-sm text-slate-200 whitespace-pre-wrap">
-                    {m.answer.answer}
+                  <div className="flex items-center gap-2 mb-2 text-xs">
+                    {m.answer.generated_by === "llm" ? (
+                      <span className="bg-indigo-900/60 text-indigo-200 rounded px-1.5 py-0.5">
+                        Claude ({m.answer.model})
+                      </span>
+                    ) : (
+                      <span className="bg-slate-800 text-slate-300 rounded px-1.5 py-0.5">
+                        Deterministic
+                      </span>
+                    )}
+                    {m.answer.llm_fallback_reason && (
+                      <span className="text-slate-500">
+                        LLM unavailable: {m.answer.llm_fallback_reason}
+                      </span>
+                    )}
+                  </div>
+                  <pre className="text-sm text-slate-200 whitespace-pre-wrap font-sans">
+                    {renderCitations(m.answer.answer, m.answer.generated_by === "llm")}
                   </pre>
                   {m.answer.sources.length > 0 && (
                     <div className="mt-3 border-t border-slate-800 pt-2">
@@ -131,6 +161,7 @@ export default function Copilot() {
                       <ul className="text-xs text-slate-400 grid gap-1">
                         {m.answer.sources.map((s, j) => (
                           <li key={j}>
+                            <span className="text-indigo-300 mr-2">[{j + 1}]</span>
                             <span className="bg-slate-800 rounded px-1.5 py-0.5 mr-2">
                               {s.source_type}
                             </span>

@@ -22,6 +22,7 @@ from app.analyzers.githistory.models import OwnershipReport
 from app.config import Settings
 from app.copilot import Copilot
 from app.copilot.answer import Answer
+from app.copilot.llm import AnswerRenderer, AnthropicRenderer
 from app.copilot.session import ConversationSession
 from app.db.models import Run
 from app.synthesis.chunking import chunk_repository
@@ -52,13 +53,40 @@ def _load_ownership(run: Run, settings: Settings, workdir: Path) -> OwnershipRep
         return None
 
 
+_WARNED_NO_KEY = False
+
+
+def _build_renderer(settings: Settings) -> AnswerRenderer | None:
+    """LLM renderer from settings; None keeps the copilot fully deterministic."""
+    global _WARNED_NO_KEY
+    if settings.llm_provider != "anthropic":
+        return None
+    key = settings.resolved_anthropic_key()
+    if not key:
+        if not _WARNED_NO_KEY:
+            _WARNED_NO_KEY = True
+            logger.warning(
+                "REPOSAGE_LLM_PROVIDER=anthropic but no API key is set; "
+                "copilot will use deterministic answers."
+            )
+        return None
+    return AnthropicRenderer(
+        api_key=key,
+        model=settings.llm_model,
+        max_output_tokens=settings.llm_max_output_tokens,
+        timeout_seconds=settings.llm_timeout_seconds,
+    )
+
+
 def _build_copilot(run: Run, settings: Settings) -> Copilot:
     workdir = Path(run.workdir)
     arch = ArchitectureMapper(workdir, run.revision or "unknown").run()
     ownership = _load_ownership(run, settings, workdir)
     chunks = chunk_repository(workdir)
     return Copilot(
-        repo_root=workdir, architecture=arch, ownership=ownership, chunks=chunks
+        repo_root=workdir, architecture=arch, ownership=ownership, chunks=chunks,
+        renderer=_build_renderer(settings),
+        llm_token_budget=settings.llm_max_tokens_per_run,
     )
 
 
